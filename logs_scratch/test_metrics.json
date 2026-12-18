@@ -1,0 +1,209 @@
+{
+  "overall": {
+    "n": 1779,
+    "micro_P": 0.24250635055038103,
+    "micro_R": 0.2539457350594077,
+    "micro_F1": 0.2480942480942481,
+    "macro_F1": 0.20889667137559212,
+    "exact_set_acc": 0.04946599213041034,
+    "unparseable_rate": 0.01517706576728499
+  },
+  "category=Airport": {
+    "n": 95,
+    "micro_P": 0.2826086956521739,
+    "micro_R": 0.2861635220125786,
+    "micro_F1": 0.284375,
+    "macro_F1": 0.24485759854180905,
+    "exact_set_acc": 0.031578947368421054,
+    "unparseable_rate": 0.010526315789473684
+  },
+  "category=Artist": {
+    "n": 109,
+    "micro_P": 0.1685082872928177,
+    "micro_R": 0.19242902208201892,
+    "micro_F1": 0.17967599410898383,
+    "macro_F1": 0.16674808372056077,
+    "exact_set_acc": 0.01834862385321101,
+    "unparseable_rate": 0.009174311926605505
+  },
+  "category=Astronaut": {
+    "n": 82,
+    "micro_P": 0.5031055900621118,
+    "micro_R": 0.5328947368421053,
+    "micro_F1": 0.5175718849840255,
+    "macro_F1": 0.4503136429965698,
+    "exact_set_acc": 0.15853658536585366,
+    "unparseable_rate": 0.012195121951219513
+  },
+  "category=Athlete": {
+    "n": 50,
+    "micro_P": 0.3780487804878049,
+    "micro_R": 0.42758620689655175,
+    "micro_F1": 0.401294498381877,
+    "macro_F1": 0.36214285714285716,
+    "exact_set_acc": 0.04,
+    "unparseable_rate": 0.0
+  },
+  "category=Building": {
+    "n": 46,
+    "micro_P": 0.7857142857142857,
+    "micro_R": 0.680952380952381,
+    "micro_F1": 0.7295918367346939,
+    "macro_F1": 0.7258077671121149,
+    "exact_set_acc": 0.10869565217391304,
+    "unparseable_rate": 0.0
+  },
+  "category=CelestialBody": {
+    "n": 49,
+    "micro_P": 0.0,
+    "micro_R": 0.0,
+    "micro_F1": 0.0,
+    "macro_F1": 0.0,
+    "exact_set_acc": 0.0,
+    "unparseable_rate": 0.02040816326530612
+  },
+  "category=City": {
+    "n": 83,
+    "micro_P": 0.0,
+    "micro_R": 0.0,
+    "micro_F1": 0.0,
+    "macro_F1": 0.0,
+    "exact_set_acc": 0.0,
+    "unparseable_rate": 0.012048192771084338
+  },
+  "category=ComicsCharacter": {
+    "n": 30,
+    "micro_P": 0.801980198019802,
+    "micro_R": 0.7641509433962265,
+    "micro_F1": 0.782608695652174,
+    "macro_F1": 0.7664021164021164,
+    "exact_set_acc": 0.16666666666666666,
+    "unparseable_rate": 0.0
+  },
+  "category=Company": {
+    "n": 66,
+    "micro_P": 0.7643979057591623,
+    "micro_R": 0.7448979591836735,
+    "micro_F1": 0.7545219638242894,
+    "macro_F1": 0.743409200227382,
+    "exact_set_acc": 0.3484848484848485,
+    "unparseable_rate": 0.0
+  },
+  "category=Film": {
+    "n": 264,
+    "micro_P": 0.0,
+    "micro_R": 0.0,
+    "micro_F1": 0.0,
+    "macro_F1": 0.0,
+    "exact_set_acc": 0.0,
+    "unparseable_rate": 0.01893939393939394
+  },
+  "category=Food": {
+    "n": 46,
+    "micro_P": 0.6312849162011173,
+    "micro_R": 0.5380952380952381,
+    "micro_F1": 0.5809768637532133,
+    "macro_F1": 0.6233891712152582,
+    "exact_set_acc": 0.15217391304347827,
+    "unparseable_rate": 0.0
+  },
+  "category=MeanOfTransportation": {
+    "n": 58,
+    "micro_P": 0.37012987012987014,
+    "micro_R": 0.36774193548387096,
+    "micro_F1": 0.36893203883495146,
+    "macro_F1": 0.30547345374931584,
+    "exact_set_acc": 0.06896551724137931,
+    "unparseable_rate": 0.0
+  },
+  "category=Monument": {
+    "n": 46,
+    "micro_P": 0.7991071428571429,
+    "micro_R": 0.8523809523809524,
+    "micro_F1": 0.8248847926267282,
+    "macro_F1": 0.819908955778521,
+    "exact_set_acc": 0.13043478260869565,
+    "unparseable_rate": 0.0
+  },
+  "category=MusicalWork": {
+    "n": 290,
+    "micro_P": 0.0,
+    "micro_R": 0.0,
+    "micro_F1": 0.0,
+    "macro_F1": 0.0,
+    "exact_set_acc": 0.0,
+    "unparseable_rate": 0.03793103448275862
+  },
+  "category=Politician": {
+    "n": 29,
+    "micro_P": 0.5742574257425742,
+    "micro_R": 0.5576923076923077,
+    "micro_F1": 0.5658536585365854,
+    "macro_F1": 0.5998357963875205,
+    "exact_set_acc": 0.13793103448275862,
+    "unparseable_rate": 0.0
+  },
+  "category=Scientist": {
+    "n": 259,
+    "micro_P": 0.0070838252656434475,
+    "micro_R": 0.008438818565400843,
+    "micro_F1": 0.007702182284980744,
+    "macro_F1": 0.009490102347245205,
+    "exact_set_acc": 0.003861003861003861,
+    "unparseable_rate": 0.011583011583011582
+  },
+  "category=SportsTeam": {
+    "n": 44,
+    "micro_P": 0.8129032258064516,
+    "micro_R": 0.6206896551724138,
+    "micro_F1": 0.7039106145251396,
+    "macro_F1": 0.696971336744064,
+    "exact_set_acc": 0.09090909090909091,
+    "unparseable_rate": 0.0
+  },
+  "category=University": {
+    "n": 90,
+    "micro_P": 0.42378048780487804,
+    "micro_R": 0.4174174174174174,
+    "micro_F1": 0.42057488653555214,
+    "macro_F1": 0.3475998692665359,
+    "exact_set_acc": 0.07777777777777778,
+    "unparseable_rate": 0.011111111111111112
+  },
+  "category=WrittenWork": {
+    "n": 43,
+    "micro_P": 0.0851063829787234,
+    "micro_R": 0.07920792079207921,
+    "micro_F1": 0.08205128205128205,
+    "macro_F1": 0.08837209302325581,
+    "exact_set_acc": 0.046511627906976744,
+    "unparseable_rate": 0.046511627906976744
+  },
+  "size=1": {
+    "n": 369,
+    "micro_P": 0.02263374485596708,
+    "micro_R": 0.02981029810298103,
+    "micro_F1": 0.025730994152046785,
+    "macro_F1": 0.02981029810298103,
+    "exact_set_acc": 0.02981029810298103,
+    "unparseable_rate": 0.02168021680216802
+  },
+  "size=2": {
+    "n": 349,
+    "micro_P": 0.18055555555555555,
+    "micro_R": 0.22349570200573066,
+    "micro_F1": 0.1997439180537772,
+    "macro_F1": 0.21900668576886342,
+    "exact_set_acc": 0.12034383954154727,
+    "unparseable_rate": 0.02865329512893983
+  },
+  "size=>=3": {
+    "n": 1061,
+    "micro_P": 0.27771679473106475,
+    "micro_R": 0.27668416447944005,
+    "micro_F1": 0.27719951791388187,
+    "macro_F1": 0.26785470786413296,
+    "exact_set_acc": 0.03298774740810556,
+    "unparseable_rate": 0.008482563619227144
+  }
+}
