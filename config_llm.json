@@ -1,0 +1,10 @@
+{
+  "_source": "chép từ train_llm.py (bản chạy thật, không có --smoke)",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "max_len": 512, "max_new_tokens": 256, "seed": 42,
+  "lora": {"r": 16, "alpha": 32, "dropout": 0.05, "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj"]},
+  "epochs": 2, "batch_size": 4, "gradient_accumulation_steps": 4, "eval_batch_size": 4,
+  "learning_rate": 2e-4, "warmup_steps": 100, "lr_scheduler": "cosine", "fp16": true,
+  "gradient_checkpointing": true, "eval_save_steps": 500, "best_model_metric": "eval_loss",
+  "decoding": "greedy", "generation_batch_size": 8
+}

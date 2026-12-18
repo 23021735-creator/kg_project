@@ -1,0 +1,422 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,graphicx,url,xcolor,cite,tikz,placeins}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\newcommand{\tbd}{\textcolor{red}{[TBD]}}
+\begin{document}
+\title{Knowledge Graph Construction from Text: A From-Scratch Transformer and a LoRA Fine-Tuned Language Model on WebNLG}
+\author{\IEEEauthorblockN{\tbd{} Member names and student IDs}
+\IEEEauthorblockA{\tbd{} Course, faculty and university}}
+\maketitle
+
+\begin{abstract}
+We study Text-to-Triples extraction, which maps an English passage to a set of (subject, predicate, object) facts that can be merged into a knowledge graph. We use the English WebNLG data and two approaches: an encoder--decoder Transformer implemented and trained from scratch, and Qwen2.5-1.5B-Instruct fine-tuned with Low-Rank Adaptation (LoRA). The fine-tuned model reaches a full-triple micro F1 of 0.910 on validation and 0.438 on test, while the from-scratch Transformer (48.2M parameters) reaches 0.812 and 0.248. Both models lose most of their quality on test-only domains. The from-scratch model often writes facts about entities that are absent from the passage: only 37\% of its predicted subjects on test share a word with the input, against 98\% for the fine-tuned model.
+\end{abstract}
+\begin{IEEEkeywords}
+knowledge graph construction, relation extraction, Transformer, LoRA, WebNLG
+\end{IEEEkeywords}
+
+\section{Introduction}
+A knowledge graph (KG) stores facts as labelled edges between entities and values. Such a representation supports querying, aggregation and reasoning that are difficult to perform directly on raw text. Large public graphs such as DBpedia \cite{dbpedia} show the value of this representation, but most new information is first written as natural language. Automatic extraction of triples from text is therefore a central step in building and updating knowledge graphs.
+
+We treat the problem as sequence-to-sequence generation. Given a passage, the model writes all facts it expresses in a linear format, which is then parsed into triples. This formulation handles passages with a variable number of facts and lets one entity take part in several relations. It also introduces specific risks: the output may be malformed, entities may be copied inexactly, relation names may be invented, and facts may be omitted.
+
+The goals of this work are: (i) to implement the Transformer encoder--decoder of \cite{vaswani} without library Transformer modules and train it from scratch; (ii) to fine-tune a pretrained language model with fewer than three billion parameters on the same task; (iii) to evaluate both with full-triple metrics; and (iv) to merge the predictions into a single knowledge graph and analyse its errors.
+
+For example, the sentence ``185 centimetre tall Aleksandr Prudnikov played for the Otkrytiye Arena based FC Spartak, Moscow'' states three facts: the player's club, the player's height and the ground of the club. The second entity of one fact is the subject of another, so the triples form a connected subgraph.
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:method} describes both models. Section~\ref{sec:exp} presents data, settings and results, and Section~\ref{sec:disc} analyses errors and limitations.
+
+\section{Related Work}\label{sec:related}
+\subsection{WebNLG and Semantic Parsing}
+The WebNLG challenge introduced a corpus that aligns sets of DBpedia triples with English verbalisations for data-to-text generation \cite{webnlg17}. The 2020 edition, WebNLG+, added Russian data and the reverse task of semantic parsing, in which systems recover triples from text \cite{webnlg20}. Its test set contains three categories that are absent from training, namely Film, Scientist and MusicalWork, which makes generalisation an explicit part of the benchmark.
+
+\subsection{Extraction as Generation}
+Traditional information extraction pipelines first detect entities and then classify the relation between each pair. Errors of the first stage propagate to the second. Generative approaches instead produce structured facts directly. REBEL, for instance, linearises triples and trains a BART model to generate them \cite{rebel}, building on the denoising sequence-to-sequence model of \cite{bart}. Our linearisation follows the same general idea with a simpler textual format.
+
+\subsection{Transformers and Pretrained Models}
+The Transformer replaced recurrence with attention, allowing every position to interact with every other position and enabling parallel training \cite{vaswani}. Pretraining then became the dominant way to use it: BERT pretrains a bidirectional encoder \cite{bert}, T5 casts many tasks into text-to-text form \cite{t5}, and decoder-only families such as Qwen2.5 provide instruction-tuned language models at several sizes \cite{qwen}. Because full fine-tuning of large models is costly, parameter-efficient methods such as LoRA \cite{lora} and its quantised variant QLoRA \cite{qlora} train only a small number of additional parameters.
+
+\section{Methodology}\label{sec:method}
+\subsection{System Overview}
+Fig.~\ref{fig:pipe} shows the processing pipeline, which is shared by both models so that they are compared under identical data preparation, parsing and scoring. Only the model that maps a passage to the target string differs.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[b/.style={draw,rounded corners,minimum height=9mm,text width=23mm,align=center,font=\footnotesize},a/.style={-{Stealth}},node distance=6mm]
+\node[b] (d) {WebNLG passages and triples};
+\node[b,right=of d] (p) {Swap, clean, sort, linearise};
+\node[b,right=of p] (m) {Scratch Transformer or LoRA LLM};
+\node[b,right=of m] (q) {Parse and score};
+\node[b,right=of q] (k) {Merge into knowledge graph};
+\draw[a] (d)--(p); \draw[a] (p)--(m); \draw[a] (m)--(q); \draw[a] (q)--(k);
+\end{tikzpicture}
+\caption{Pipeline shared by the two approaches.}\label{fig:pipe}
+\end{figure*}
+
+\subsection{Problem Formulation}
+Given a passage $x$, the target is a set $T=\{(s_i,p_i,o_i)\}_{i=1}^{n}$. Each triple is written as \texttt{subject | predicate | object}, and triples are joined by the separator \texttt{\#\#}. Because a set has no order, we remove duplicates and sort the triples alphabetically so that each passage has one deterministic target string $y$. The model learns $p_\theta(y\mid x)$.
+
+\subsection{Transformer from Scratch}
+Fig.~\ref{fig:arch} shows the architecture. We implement every block ourselves on top of basic linear, embedding, dropout and normalisation layers; no library Transformer module is used.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[b/.style={draw,rounded corners,minimum width=30mm,minimum height=6mm,font=\scriptsize,align=center},a/.style={-{Stealth}},node distance=3mm]
+\node[b] (se) {Source embedding\\+ positional encoding};
+\node[b,above=of se] (e1) {Multi-head self-attention\\Add \& LayerNorm};
+\node[b,above=of e1] (e2) {Feed-forward\\Add \& LayerNorm};
+\node[b,right=8mm of se] (te) {Target embedding\\+ positional encoding};
+\node[b,above=of te] (d1) {Masked self-attention\\Add \& LayerNorm};
+\node[b,above=of d1] (d2) {Cross-attention\\Add \& LayerNorm};
+\node[b,above=of d2] (d3) {Feed-forward\\Add \& LayerNorm};
+\node[b,above=of d3] (o) {Linear + softmax};
+\draw[a] (se)--(e1); \draw[a] (e1)--(e2);
+\draw[a] (te)--(d1); \draw[a] (d1)--(d2); \draw[a] (d2)--(d3); \draw[a] (d3)--(o);
+\draw[a] (e2.north) |- node[above,font=\scriptsize,pos=0.25]{memory} (d2.west);
+\node[draw,dashed,fit=(e1)(e2),label={[font=\scriptsize]left:$6\times$}]{};
+\node[draw,dashed,fit=(d1)(d2)(d3),label={[font=\scriptsize]right:$6\times$}]{};
+\end{tikzpicture}
+\caption{Encoder--decoder architecture implemented in this work.}
+\label{fig:arch}
+\end{figure}
+
+\subsubsection{Embeddings}
+A token $w$ at position $pos$ is represented by $\sqrt{d_{model}}\,E_w + PE_{pos}$, followed by dropout. The sinusoidal positional encoding is
+\begin{align}
+PE_{(pos,2i)} &= \sin\!\left(pos/10000^{2i/d_{model}}\right),\\
+PE_{(pos,2i+1)} &= \cos\!\left(pos/10000^{2i/d_{model}}\right).
+\end{align}
+One embedding matrix is shared by the encoder input, the decoder input and the output projection \cite{tying}.
+
+\subsubsection{Attention}
+Scaled dot-product attention is
+\begin{equation}
+\mathrm{Att}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}+M\right)V,
+\end{equation}
+where $M$ is zero for permitted positions and a very large negative number otherwise. The scaling by $\sqrt{d_k}$ keeps the dot products in a range where the softmax has useful gradients. Multi-head attention applies $h$ projections in parallel:
+\begin{align}
+\mathrm{head}_i &= \mathrm{Att}(QW_i^Q,KW_i^K,VW_i^V),\\
+\mathrm{MHA}(Q,K,V) &= [\mathrm{head}_1;\dots;\mathrm{head}_h]W^O.
+\end{align}
+
+\subsubsection{Masks}
+A padding mask prevents all attention layers from reading padding tokens. The decoder self-attention additionally uses a causal lower-triangular mask, so that position $t$ sees only positions $\le t$. Cross-attention takes queries from the decoder and keys and values from the encoder output, using the source padding mask.
+
+\subsubsection{Feed-Forward and Residual Blocks}
+Each layer contains a position-wise network
+\begin{equation}
+\mathrm{FFN}(z)=W_2\,\max(0,W_1z+b_1)+b_2 .
+\end{equation}
+Every sublayer is wrapped as $\mathrm{LN}(z+\mathrm{Dropout}(\mathrm{Sublayer}(z)))$, combining residual connections \cite{resnet} and layer normalisation \cite{layernorm} in the post-norm arrangement of \cite{vaswani}.
+
+\subsubsection{Training and Generation}
+Training uses teacher forcing: the decoder receives the gold target shifted by one position and predicts the next token. The loss is the cross-entropy over non-padding tokens with label smoothing $\epsilon=0.1$ \cite{smoothing}. The learning rate follows
+\begin{equation}
+lr=d_{model}^{-0.5}\min\left(step^{-0.5},\;step\cdot warmup^{-1.5}\right).
+\end{equation}
+At inference, the encoder runs once and the decoder generates greedily, one token at a time, until the end token.
+
+\subsubsection{Tokenizer}
+A byte-level BPE tokenizer \cite{bpe} is trained only on the training split, on both passages and target strings. The byte-level alphabet avoids unknown tokens for unseen names.
+
+\subsection{Pretrained Model}
+We choose Qwen2.5-1.5B-Instruct \cite{qwen}. It is below the three-billion-parameter limit and fits on a single NVIDIA T4 GPU when trained with LoRA. LoRA keeps the pretrained weight $W$ frozen and learns a low-rank update,
+\begin{equation}
+W' = W + \frac{\alpha}{r}BA,\qquad A\in\mathbb{R}^{r\times d_{in}},\; B\in\mathbb{R}^{d_{out}\times r}.
+\end{equation}
+We use $r=16$, $\alpha=32$ and dropout 0.05 on the query, key, value and output projections. Of 1,548,072,448 parameters, 4,358,144 (0.28\%) are trainable.
+
+Each example is formatted with the model's chat template. The system message is: ``Extract all knowledge triples from the text. Format: subject \textbar{} predicate \textbar{} object, separated by ' \#\# '. Predicates use DBpedia camelCase names.'' The passage is the user message. The loss is computed only on the answer tokens; prompt positions are ignored.
+
+\subsection{Proposed Improvements (Not Implemented)}\label{sec:ideas}
+We did not implement or evaluate any improvement; the models above are the baselines required by the task. This subsection records ideas that follow from the error analysis of Section~\ref{sec:disc}. None of them has been tested, so their effect is unknown.
+
+\paragraph{Copy mechanism for the from-scratch model.} On test, only 37.3\% of the subjects written by this model share a word with the passage. A pointer-generator layer would let the decoder choose between generating a token from the vocabulary and copying one from the source, using the cross-attention weights as the copy distribution. Entity names and numbers that were never seen in training could then be copied instead of replaced by familiar ones.
+
+\paragraph{Beam search.} Greedy decoding commits to each token. Beam search with a length penalty is a simple change to inference and might reduce malformed or inconsistent triples, although it does not address the entity problem above.
+
+\paragraph{Relation inventory for the pretrained model.} The model invents predicate names (538 distinct predicates in the merged graph, against 220 in the gold graph). Listing the allowed relation names in the prompt, or constraining decoding to them, could reduce this. The inventory must come from the training data only, and test-only relations would remain out of reach.
+
+\paragraph{Value normalisation.} The model often adds units such as ``(kilometres)'' to values. A rule that strips them would change scores only if the gold labels of the training data follow the same convention in most cases; this must be checked on validation data before any such rule is adopted.
+
+\paragraph{Model selection by held-out domains.} Validation shares its domains with training and therefore overestimates test quality. Holding out whole domains of the training set, and choosing checkpoints and hyperparameters on them, would measure generalisation to unseen domains directly.
+
+\paragraph{Reward-based tuning.} The F1 of the parsed triples can be used as a reward for reinforcement-learning fine-tuning of the pretrained model, which optimises the metric rather than token likelihood. This is more costly and was beyond the scope of this work.
+
+\paragraph{Graph-level filtering.} Because merging amplifies noise, edges could be kept only when their support, the number of passages predicting them, exceeds a threshold, or when both entity names occur in a source passage.
+
+\subsection{Knowledge Graph Construction}
+Predicted triples from all passages are parsed, compared case-insensitively, deduplicated and merged. Each unique edge stores its support, the number of times it was predicted.
+
+\section{Experiments and Results}\label{sec:exp}
+\subsection{Data}
+We use the English part of the GEM version of WebNLG (Table~\ref{tab:data}). Each training row pairs one passage with its triples. The original direction is data-to-text, so we swap input and target. Underscores are replaced with spaces, surrounding quotation marks are removed and whitespace is collapsed. Dates and numbers are not otherwise normalised. Validation and test are evaluated on one passage per row.
+
+\begin{table}[t]
+\caption{Data splits used in this work}\label{tab:data}
+\centering
+\begin{tabular}{lr}
+\toprule Split & Examples\\ \midrule
+Train & 35,426\\ Validation & 1,667\\ Test & 1,779\\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Target Format}
+The transformation is illustrated by one training row. The source passage is ``The Aarhus is the airport of Aarhus, Denmark.'' and the raw annotation is \texttt{Aarhus\_Airport | cityServed | "Aarhus, Denmark"}. After cleaning, the target becomes \texttt{Aarhus Airport | cityServed | Aarhus, Denmark}. Note that the passage does not contain the word ``airport'' as part of the entity name, so the model must compose the canonical name from context. A second example, ``Alfred Garth Jones was a professional Illustrator.'', is annotated with the value \emph{Illustration}: the surface form in the text differs from the graph value. Such mismatches mean that the task is more than copying spans, and a full-triple match penalises any deviation in the canonical form.
+
+Several training passages may describe the same triple set. They are kept as separate examples, which gives the model different wordings of the same facts.
+
+\subsection{Scoring Procedure}
+Gold annotations and model outputs pass through the same function. The output string is split at the separator, each chunk is split at the vertical bar, and the three fields are cleaned. A chunk is rejected when it does not have exactly three non-empty fields. Both sets are then lower-cased and intersected. Counting on sets ensures that repeating a correct triple cannot raise the score. No fuzzy matching, synonym mapping or unit conversion is applied, so the reported values are strict.
+
+\subsection{Metrics}
+A predicted triple is correct only if subject, predicate and object all match, ignoring case. Duplicates count once and order is irrelevant. With $TP$, $N_{pred}$ and $N_{gold}$ summed over all passages,
+\begin{equation}
+P=\frac{TP}{N_{pred}},\; R=\frac{TP}{N_{gold}},\; F_1=\frac{2PR}{P+R}.
+\end{equation}
+Macro F1 averages the per-passage F1. Exact-set accuracy is the fraction of passages whose predicted set equals the gold set. The unparseable rate is the fraction of outputs that are empty or contain a chunk without three non-empty fields; valid chunks of such outputs are still scored. These scores use our own normalisation and are not directly comparable with official shared-task scores.
+
+\subsection{Settings}
+Table~\ref{tab:hyp} lists the settings. Both models use seed 42 and greedy decoding. The best checkpoint is selected by validation loss. The pretrained model was trained on Google Colab and the from-scratch model on a Kaggle notebook, each with one Tesla T4 GPU.
+
+\begin{table}[t]
+\caption{Hyperparameters}\label{tab:hyp}
+\centering
+\begin{tabular}{lcc}
+\toprule & Scratch & Qwen2.5 LoRA\\ \midrule
+Layers (enc/dec) & 6 / 6 & pretrained\\
+$d_{model}$ / heads / $d_{ff}$ & 512 / 8 / 2048 & pretrained\\
+Dropout & 0.1 & 0.05 (LoRA)\\
+Vocabulary & 8,000 (BPE) & pretrained\\
+Max length & 256 (src, tgt) & 512 (total)\\
+Batch size & 64 & $4\times4$ accum.\\
+Optimiser & Adam & AdamW \cite{adamw}\\
+Learning rate & Noam, warmup 4000 & $2\times10^{-4}$, cosine\\
+Warmup steps & 4000 & 100\\
+Epochs & up to 40 (patience 6) & 2\\
+Precision & fp16 & fp16\\
+Max new tokens & 255 & 256\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training}
+The pretrained model was trained for 4,430 optimiser steps in 8,805 seconds (about 2 h 27 min), with a peak GPU memory of 5.63 GB. Validation loss fell from 0.0869 at step 500 to 0.0288 at the final step (Fig.~\ref{fig:loss}). An initial batch size of 16 exceeded GPU memory; we therefore used micro-batches of 4 with gradient accumulation and gradient checkpointing. The GPU time corresponds to free-tier usage. The from-scratch model has 48,234,496 parameters. It was trained on one Tesla T4 GPU for 26 epochs (2,392 s, about 40 min); the best validation loss, 0.1564, was reached at epoch 20, and training stopped after six epochs without improvement (Fig.~\ref{fig:loss2}). The training loss is higher than the validation loss because it includes label smoothing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{loss_curve.png}
+\caption{Training and validation loss of Qwen2.5-1.5B with LoRA (log scale).}\label{fig:loss}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{loss_scratch.png}
+\caption{Loss of the from-scratch Transformer per epoch (log scale). The dotted line marks the best epoch.}\label{fig:loss2}
+\end{figure}
+
+\subsection{Implementation and Reproducibility}
+The code is organised in separate modules: data loading and scoring are shared; one module defines the from-scratch network; one script trains each model; and one script builds the graph. The English files are read from the Parquet conversion of the dataset, because current versions of the loading library do not execute the original dataset script, and the default Parquet configuration also contains Russian rows. Loading only the English directory yields the split sizes of Table~\ref{tab:data}.
+
+Both training scripts write a log of losses, the metrics of each split and a JSON Lines file with the passage, gold triples and raw output of every example. The scripts save checkpoints so that an interrupted session can resume. For the pretrained model, the LoRA adapter and tokenizer are saved separately from the frozen base weights, so reproducing the predictions requires only the public base model and the small adapter. The environment reported datasets 5.0.1, PEFT 0.22.0 and Transformers 5.24.1.
+
+\subsection{Main Results}
+Table~\ref{tab:main} compares the models. The pretrained model is better on both splits, by 0.098 F1 on validation and 0.190 on test. Both models lose a large part of their F1 from validation to test (0.910 to 0.438, and 0.812 to 0.248). The most striking difference is exact-set accuracy on test: 0.250 for the pretrained model against 0.049 for the model trained from scratch, which means that the latter almost never recovers a complete set. The from-scratch model produces fewer unparseable outputs (1.5\% against 3.3\%), but well-formed output is not the same as correct output.
+
+\begin{table*}[t]
+\caption{Full-triple results}\label{tab:main}
+\centering
+\begin{tabular}{llcccccc}
+\toprule Model & Split & Micro P & Micro R & Micro F1 & Macro F1 & Exact-set & Unparseable\\ \midrule
+From scratch & Validation & 0.815 & 0.810 & 0.812 & 0.792 & 0.467 & 0.002\\
+From scratch & Test & 0.243 & 0.254 & 0.248 & 0.209 & 0.049 & 0.015\\
+Qwen2.5 LoRA & Validation & 0.904 & 0.916 & 0.910 & 0.905 & 0.758 & 0.000\\
+Qwen2.5 LoRA & Test & 0.416 & 0.463 & 0.438 & 0.439 & 0.250 & 0.033\\ \bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Effect of the Number of Triples}
+Table~\ref{tab:size} groups passages by gold set size. For both models, exact-set accuracy falls as the set grows, since every triple must be correct. On test, single-triple passages are the hardest group for both models (F1 0.342 and 0.026), and for the from-scratch model they are nearly unsolved. Since set size is confounded with domain, we do not interpret this as an effect of size alone.
+
+\begin{table*}[t]
+\caption{Micro F1 and exact-set accuracy by number of gold triples (Q = Qwen2.5 LoRA, S = from scratch)}\label{tab:size}
+\centering
+\begin{tabular}{lrcc rccrc}
+\toprule & \multicolumn{3}{c}{Validation} & \multicolumn{5}{c}{Test}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-9}
+Size & $n$ & F1 (Q) & F1 (S) & $n$ & F1 (Q) & F1 (S) & Exact (Q) & Exact (S)\\ \midrule
+1 & 403 & .867 & .698 & 369 & .342 & .026 & .363 & .030\\
+2 & 313 & .895 & .797 & 349 & .451 & .200 & .315 & .120\\
+$\ge$3 & 951 & .917 & .828 & 1061 & .444 & .277 & .189 & .033\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Effect of the Domain}
+Table~\ref{tab:dom} reports every category. Film, MusicalWork and Scientist appear only in test and account for 813 of the 1,779 test passages. Their F1 for the pretrained model lies between 0.044 and 0.268; the from-scratch model scores 0.000 on Film and MusicalWork and 0.008 on Scientist. A domain being present in training does not guarantee transfer: CelestialBody scores 0.981 (Qwen) and 0.880 (scratch) on validation but only 0.012 and 0.000 on test, and City drops from 0.856 and 0.793 to 0.267 and 0.000. The from-scratch model is at zero for two domains it has seen, which points to a mismatch between the test entities and what it could reproduce (Section~\ref{sec:disc}).
+
+\begin{table}[t]
+\caption{Micro F1 by domain (Q = Qwen2.5 LoRA, S = from scratch). The lower block has no validation examples.}\label{tab:dom}
+\centering\small
+\begin{tabular}{lrcc rcc}
+\toprule & \multicolumn{3}{c}{Validation} & \multicolumn{3}{c}{Test}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Domain & $n$ & Q & S & $n$ & Q & S\\ \midrule
+Airport & 135 & .949 & .834 & 95 & .677 & .284\\
+Artist & 153 & .945 & .848 & 109 & .677 & .180\\
+Astronaut & 66 & .929 & .865 & 82 & .802 & .518\\
+Athlete & 114 & .907 & .769 & 50 & .560 & .401\\
+Building & 123 & .857 & .817 & 46 & .705 & .730\\
+CelestialBody & 79 & .981 & .880 & 49 & .012 & .000\\
+City & 139 & .856 & .793 & 83 & .267 & .000\\
+ComicsCharacter & 37 & .936 & .826 & 30 & .874 & .783\\
+Company & 50 & .821 & .773 & 66 & .844 & .755\\
+Food & 178 & .879 & .803 & 46 & .884 & .581\\
+MeanOfTransportation & 143 & .908 & .792 & 58 & .479 & .369\\
+Monument & 31 & .923 & .885 & 46 & .894 & .825\\
+Politician & 151 & .926 & .773 & 29 & .860 & .566\\
+SportsTeam & 99 & .891 & .750 & 44 & .813 & .704\\
+University & 51 & .931 & .836 & 90 & .664 & .421\\
+WrittenWork & 118 & .943 & .808 & 43 & .212 & .082\\
+\midrule
+Film & -- & -- & -- & 264 & .189 & .000\\
+MusicalWork & -- & -- & -- & 290 & .044 & .000\\
+Scientist & -- & -- & -- & 259 & .268 & .008\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:dom} visualises the same comparison, and Table~\ref{tab:full} gives all metrics of the pretrained model. Domains such as Food, Monument, ComicsCharacter and SportsTeam keep most of their validation quality. For many domains exact-set accuracy is much lower than F1, showing that most passages contain at least one wrong or missing triple even when a majority of individual facts are correct. Unparseable outputs are concentrated in MusicalWork, Airport and Film and are absent in most other domains.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{domain_f1.png}
+\caption{Micro F1 by domain. Film, MusicalWork and Scientist have no validation examples.}\label{fig:dom}
+\end{figure}
+
+\begin{table*}[t]
+\caption{All metrics by domain on the test set (Qwen2.5 LoRA)}\label{tab:full}
+\centering
+\begin{tabular}{lrcccccc}
+\toprule Domain & $n$ & Micro P & Micro R & Micro F1 & Macro F1 & Exact-set & Unparseable\\ \midrule
+Airport & 95 & 0.666 & 0.689 & 0.677 & 0.656 & 0.379 & 0.053\\
+Artist & 109 & 0.664 & 0.691 & 0.677 & 0.699 & 0.450 & 0.000\\
+Astronaut & 82 & 0.785 & 0.819 & 0.802 & 0.794 & 0.463 & 0.000\\
+Athlete & 50 & 0.531 & 0.593 & 0.560 & 0.540 & 0.300 & 0.000\\
+Building & 46 & 0.705 & 0.705 & 0.705 & 0.750 & 0.370 & 0.000\\
+CelestialBody & 49 & 0.011 & 0.012 & 0.012 & 0.020 & 0.000 & 0.000\\
+City & 83 & 0.271 & 0.264 & 0.267 & 0.319 & 0.108 & 0.000\\
+ComicsCharacter & 30 & 0.862 & 0.887 & 0.874 & 0.880 & 0.533 & 0.000\\
+Company & 66 & 0.821 & 0.867 & 0.844 & 0.837 & 0.636 & 0.000\\
+Film & 264 & 0.174 & 0.206 & 0.189 & 0.217 & 0.098 & 0.049\\
+Food & 46 & 0.864 & 0.905 & 0.884 & 0.902 & 0.522 & 0.000\\
+MeanOfTransportation & 58 & 0.481 & 0.477 & 0.479 & 0.463 & 0.397 & 0.000\\
+Monument & 46 & 0.903 & 0.886 & 0.894 & 0.880 & 0.478 & 0.000\\
+MusicalWork & 290 & 0.038 & 0.053 & 0.044 & 0.103 & 0.079 & 0.134\\
+Politician & 29 & 0.836 & 0.885 & 0.860 & 0.851 & 0.414 & 0.000\\
+Scientist & 259 & 0.259 & 0.278 & 0.268 & 0.308 & 0.151 & 0.008\\
+SportsTeam & 44 & 0.823 & 0.803 & 0.813 & 0.807 & 0.364 & 0.000\\
+University & 90 & 0.647 & 0.682 & 0.664 & 0.677 & 0.333 & 0.000\\
+WrittenWork & 43 & 0.198 & 0.228 & 0.212 & 0.243 & 0.163 & 0.000\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Merged Knowledge Graph}
+On the test set the pretrained model produced 6,283 triples (counted after deduplication within each passage), which merge into 2,833 unique edges over 1,567 nodes with 538 distinct predicates (Table~\ref{tab:kg}). The gold graph has only 770 edges, 718 nodes and 220 predicates. The model recovers 478 gold edges, giving an edge precision of 0.169 and recall of 0.621. The from-scratch model yields 1,942 edges, of which 248 are correct (precision 0.128, recall 0.322). Its graph has fewer distinct predicates (236) but more nodes than the pretrained one, in line with the many entities it produces that are not in the passages. Several passages describe the same facts, so slightly different wrong predictions accumulate as separate edges. Merging therefore amplifies noise, and support counts could be used to filter it.
+
+\begin{table}[t]
+\caption{Merged test-set knowledge graphs}\label{tab:kg}
+\centering
+\begin{tabular}{lrrr}
+\toprule & Qwen2.5 & Scratch & Gold\\ \midrule
+Predicted triples & 6,283 & 5,905 & 5,639\\
+Unique edges & 2,833 & 1,942 & 770\\ Nodes & 1,567 & 1,638 & 718\\ Predicates & 538 & 236 & 220\\
+Correct edges & 478 & 248 & --\\
+Edge precision & 0.169 & 0.128 & --\\ Edge recall & 0.621 & 0.322 & --\\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Qualitative Examples}
+Table~\ref{tab:ex} shows outputs generated by the fine-tuned model.
+
+\begin{table*}[t]
+\caption{Examples of generated triples (Qwen2.5 LoRA, test set)}\label{tab:ex}
+\centering\small
+\begin{tabular}{p{0.34\textwidth}p{0.28\textwidth}p{0.28\textwidth}}
+\toprule Input text & Gold & Prediction\\ \midrule
+ENAIRE is the operating organisation for Adolfo Suarez Madrid-Barajas airport. This airport is situated 610 meters above sea level in Alcobendas. &
+Airport $\mid$ operatingOrganisation $\mid$ ENAIRE; location $\mid$ Alcobendas; elevationAboveTheSeaLevel $\mid$ 610.0 &
+Same three triples (correct)\\ \midrule
+Abraham A. Ribicoff was born and died in the United States where African Americans are an ethnic group. &
+Ribicoff $\mid$ birthPlace, deathPlace $\mid$ United States; United States $\mid$ ethnicGroup $\mid$ African Americans &
+Same three triples (correct)\\ \midrule
+Bedford Aerodrome has served the Bedford Autodrome. &
+Bedford Aerodrome $\mid$ cityServed $\mid$ Bedford Autodrome &
+Bedford Aerodrome $\mid$ 5thFieldAerodromes $\mid$ Bedford Autodrome (wrong relation)\\ \midrule
+The fellowship of the Ring belongs to the fantasy genre. George Allen \& Unwin published it. &
+publisher $\mid$ George Allen \& Unwin; literaryGenre $\mid$ Fantasy (genre) &
+Adds author $\mid$ J. R. R. Tolkien, not stated in the text; genre attached to the author\\ \midrule
+Ciudad Ayala in Mexico with population density of 1604.0 and elevated 1147.0 above sea level is in the PDT time zone. The leader here is called the governator. &
+Ciudad Ayala $\mid$ populationDensity, leaderTitle, country, elevationAboveTheSeaLevel, timeZone (5 triples) &
+Qwen: entity written as ``Ayala, Ciudad'', adds governmentType Monarchy. Scratch: facts about an unrelated ship (Aleksey Chirikov)\\ \bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Discussion and Error Analysis}\label{sec:disc}
+\subsection{Unseen Relations}
+We approximate the set of relations known from training by those occurring in validation. Recall is 2,502/4,405 $=0.568$ for test triples with such relations and 109/1,234 $=0.088$ for the others. For the from-scratch model the same recalls are 1,427/4,405 $=0.324$ and 5/1,234 $=0.004$. Since the output vocabulary of relation names is learned from examples, the model has no reliable way to choose a name it has not practised. It often produces a plausible but different name.
+
+\subsection{Single and Multiple Triples}
+Multi-triple passages require the model to find all facts and attach each to the right subject. This is visible in the falling exact-set accuracy. The lower F1 of single-triple passages shows that set size alone does not explain the errors; domain composition may differ across sizes, which we have not controlled for.
+
+\subsection{Entity and Value Errors}
+The model often appends units such as ``(kilometres)'', ``(days)'' or ``(dollars)'' to values whose gold form has none, which fails exact matching. It also alters names: for a passage mentioning ``1147 Stavropolis'', it wrote ``1147 Stavropol'\,''. We hypothesise that such forms reflect conventions in the training labels, but we have not verified this. Some gold labels also differ from the passage, for example a discovery date that is not consistent with the year stated in the text.
+
+\subsection{Hallucination and Missing Triples}
+Added facts such as an author or a country that the passage does not state indicate that pretrained world knowledge and training patterns leak into the output. On MusicalWork, several passages yield a set of generic album attributes that does not match the text, and 13.4\% of outputs are unparseable.
+
+\subsection{Overlapping Relations}
+Several passages contain the same pair of entities in two relations, such as birthPlace and deathPlace in the Ribicoff example. The linear format expresses this naturally, although it requires repeating the entity names, which lengthens the output.
+
+\subsection{From Scratch versus Pretrained}
+The from-scratch model reaches 0.812 F1 on validation, so it can learn the task when entities and relations resemble the training data. Its failure on test has a specific form. We measure whether a predicted subject shares at least one word of three or more letters with the input passage. On validation the share is 98.5\% for the from-scratch model; on test it is 37.3\%, against 98.0\% for the pretrained model and 99.9\% for the gold triples. In other words, when a test passage names an entity that the model did not see during training, the model frequently ignores the passage and writes facts about a different, known entity. The example of Table~\ref{tab:ex} shows this: a passage about Ciudad Ayala produces triples about a ship. The model has no mechanism that copies a name from the source, and an 8,000-token vocabulary learned from 35,426 examples gives no prior knowledge of new names.
+
+The pretrained model fails differently. Subject and predicate are right but the object is wrong for 454 of 5,639 gold test triples, against 64 for the from-scratch model, so its errors are often near misses: a renamed entity, a unit appended to a value, or an extra fact. Pretraining supplies the ability to copy and normalise names, while the learned relation inventory limits both models. The comparison also supports a practical conclusion: low validation loss was not a good predictor of test quality for either model.
+
+\subsection{Why Validation Overestimates Test Quality}
+The validation loss decreased steadily until the last step, and validation produced no unparseable output. Judged by these signals alone, the model would appear ready for use. The test results show otherwise. Validation consists of the same categories as training, so it mainly measures how well the model reproduces familiar entity names and relation labels. Both models show this pattern, and early stopping or hyperparameter selection based on validation would therefore favour in-domain fitting. A held-out-category split of the training data would give a more informative signal and is the first change we recommend before comparing improvements.
+
+\subsection{Implications for Knowledge Graph Use}
+For a user of the graph, precision matters more than it does for a per-passage score, because every spurious edge persists after merging. An edge precision of 0.169 means that the merged test graph should not be used without filtering. Restricting predicates to a known schema, requiring a minimum support and checking that entity names can be found in the source passage are inexpensive filters. Each of them trades recall for precision, and their effect has to be measured rather than assumed.
+
+\subsection{Limitations and Future Work}
+The evaluation uses one passage per validation and test row, a single seed and greedy decoding. Validation contains no test-only domain and is therefore a poor predictor of test performance. The ideas of Section~\ref{sec:ideas} are the next steps. Any such choice must be made on validation data and not on the test set.
+
+\section{Conclusion}
+We formulated KG construction from text as sequence generation on WebNLG. A LoRA fine-tuned Qwen2.5-1.5B model, training only 0.28\% of its parameters, reaches 0.910 micro F1 on validation but 0.438 on test, mainly losing quality on unfamiliar domains and relations. Merging predictions shows that errors accumulate at graph level. The Transformer trained from scratch, with 48.2M parameters, reaches 0.812 and 0.248 and often replaces unseen entities with familiar ones. Section~\ref{sec:ideas} lists untested ideas for improvement.
+
+\section*{Code Availability}
+Source code: \tbd{} GitHub link.
+
+\FloatBarrier
+\begin{thebibliography}{00}
+\bibitem{vaswani} A. Vaswani \emph{et al.}, ``Attention is all you need,'' in \emph{Proc. NeurIPS}, 2017.
+\bibitem{dbpedia} S. Auer \emph{et al.}, ``DBpedia: A nucleus for a web of open data,'' in \emph{Proc. ISWC}, 2007.
+\bibitem{webnlg17} C. Gardent, A. Shimorina, S. Narayan, and L. Perez-Beltrachini, ``The WebNLG challenge: Generating text from RDF data,'' in \emph{Proc. INLG}, 2017.
+\bibitem{webnlg20} T. Castro Ferreira \emph{et al.}, ``The 2020 bilingual, bi-directional WebNLG+ shared task: Overview and evaluation results,'' in \emph{Proc. 3rd WebNLG+ Workshop}, 2020, pp. 55--76.
+\bibitem{rebel} P.-L. Huguet Cabot and R. Navigli, ``REBEL: Relation extraction by end-to-end language generation,'' in \emph{Findings of EMNLP}, 2021.
+\bibitem{bart} M. Lewis \emph{et al.}, ``BART: Denoising sequence-to-sequence pre-training for natural language generation, translation, and comprehension,'' in \emph{Proc. ACL}, 2020.
+\bibitem{bert} J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding,'' in \emph{Proc. NAACL-HLT}, 2019.
+\bibitem{t5} C. Raffel \emph{et al.}, ``Exploring the limits of transfer learning with a unified text-to-text transformer,'' \emph{J. Mach. Learn. Res.}, vol. 21, no. 140, 2020.
+\bibitem{qwen} Qwen Team, ``Qwen2.5 technical report,'' arXiv:2412.15115, 2024.
+\bibitem{lora} E. J. Hu \emph{et al.}, ``LoRA: Low-rank adaptation of large language models,'' in \emph{Proc. ICLR}, 2022.
+\bibitem{qlora} T. Dettmers, A. Pagnoni, A. Holtzman, and L. Zettlemoyer, ``QLoRA: Efficient finetuning of quantized LLMs,'' in \emph{Proc. NeurIPS}, 2023.
+\bibitem{tying} O. Press and L. Wolf, ``Using the output embedding to improve language models,'' in \emph{Proc. EACL}, 2017.
+\bibitem{resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. CVPR}, 2016.
+\bibitem{layernorm} J. L. Ba, J. R. Kiros, and G. E. Hinton, ``Layer normalization,'' arXiv:1607.06450, 2016.
+\bibitem{smoothing} C. Szegedy, V. Vanhoucke, S. Ioffe, J. Shlens, and Z. Wojna, ``Rethinking the inception architecture for computer vision,'' in \emph{Proc. CVPR}, 2016.
+\bibitem{bpe} R. Sennrich, B. Haddow, and A. Birch, ``Neural machine translation of rare words with subword units,'' in \emph{Proc. ACL}, 2016.
+\bibitem{adamw} I. Loshchilov and F. Hutter, ``Decoupled weight decay regularization,'' in \emph{Proc. ICLR}, 2019.
+\end{thebibliography}
+\end{document}

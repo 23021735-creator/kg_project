@@ -1,0 +1,11 @@
+# Chép lại từ output Colab do người dùng gửi trong chat (trích các dòng chính).
+# Bản chạy thử --smoke: 64 mẫu train, 16 validation, 16 test. KHÔNG phải kết quả chính thức.
+trainable params: 4,358,144 || all params: 1,548,072,448 || trainable%: 0.2815
+{'loss': '0.8227', 'grad_norm': '4.339', 'learning_rate': '0.0002', 'epoch': '0.25'}
+{'loss': '0.653', 'grad_norm': '1.621', 'learning_rate': '0.0001707', 'epoch': '0.5'}
+{'loss': '0.3874', 'grad_norm': '1.246', 'learning_rate': '0.0001', 'epoch': '0.75'}
+{'loss': '0.4677', 'grad_norm': '1.188', 'learning_rate': '2.929e-05', 'epoch': '1'}
+{'eval_loss': '0.3758', 'eval_runtime': '0.3323', 'eval_samples_per_second': '48.15', 'eval_steps_per_second': '12.04', 'epoch': '1'}
+{'train_runtime': '8.291', 'train_samples_per_second': '7.719', 'train_steps_per_second': '0.482', 'train_loss': '0.5827', 'epoch': '1'}
+validation {'n': 16, 'micro_P': 0.125, 'micro_R': 0.25, 'micro_F1': 0.16666666666666666, 'macro_F1': 0.14583333333333334, 'exact_set_acc': 0.0625, 'unparseable_rate': 0.0625}
+test {'n': 16, 'micro_P': 0.1320754716981132, 'micro_R': 0.16666666666666666, 'micro_F1': 0.14736842105263157, 'macro_F1': 0.16785714285714287, 'exact_set_acc': 0.0, 'unparseable_rate': 0.1875}
